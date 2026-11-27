@@ -86,7 +86,7 @@ export function buildWorld(preset: Preset, opts: { seed?: number; mode?: 'agents
     seed,
     rng_state: seed >>> 0,
     tick: 0,
-    hour: 18,
+    hour: 14,
     mode: opts.mode ?? (process.env.MOCK_GEMINI === '1' ? 'rules' : 'agents'),
     engine: { ...preset.engine },
     player: {
@@ -145,6 +145,7 @@ export function buildWorld(preset: Preset, opts: { seed?: number; mode?: 'agents
       saw_player_at: [],
       last_line: '',
       last_thought: '',
+      recent_lines: [],
       mood: 'calm',
     };
     world.npcs.push(npc);

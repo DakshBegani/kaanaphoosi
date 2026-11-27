@@ -18,7 +18,8 @@ export const api = {
   event: (text: string, positions: Positions, occluded: string[] = []) => post<EventResponse>('/api/event', { text, positions, occluded }),
   tick: (positions: Positions) => post<TickResponse>('/api/tick', { positions }),
   act: (npc_id: string, action: string, extra: Record<string, unknown>, positions: Positions) => post<ActResponse>('/api/act', { npc_id, action, ...extra, positions }),
-  talk: (npc_id: string, message: string, positions: Positions) => post<ActResponse>('/api/talk', { npc_id, message, positions }),
+  talk: (npc_id: string, message: string, positions: Positions, situation?: 'approach' | 'police_stop' | 'confront') => post<ActResponse>('/api/talk', { npc_id, message, positions, situation }),
+  lines: (npc_id: string, situation: string, n: number, salt: number, positions: Positions) => post<{ lines: string[]; source: string }>('/api/lines', { npc_id, situation, n, salt, positions }),
   settings: (s: { mode?: 'agents' | 'rules'; engine?: Record<string, number> }) => post<FullState>('/api/settings', s),
   usage: () => fetch('/api/usage').then((r) => r.json() as Promise<UsageInfo & { log: unknown[] }>),
 };
@@ -42,7 +43,7 @@ export interface TickResponse {
 }
 export interface ActResponse {
   ok: boolean; npc_id: string; action: string; outcome: string; reply: string; mood: string; convinced?: number | null; convinced_raw?: number | null;
-  revealed?: string; max_reveal?: string; player_claim?: string | null; learned_claim?: { text: string } | null; source: string; exposed: string[];
+  revealed?: string; max_reveal?: string; player_claim?: string | null; learned_claim?: { text: string } | null; player_options?: string[]; source: string; exposed: string[];
   witnesses?: string[]; state: FullState;
 }
 

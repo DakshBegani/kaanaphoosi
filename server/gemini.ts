@@ -223,8 +223,9 @@ const TALK_SCHEMA: Schema = S('OBJECT', {
     player_claim: S('STRING', { nullable: true }),
     accused_id: S('STRING', { nullable: true }),
     revealed: S('STRING', { enum: ['none', 'source', 'truth'] }),
+    player_options: S('ARRAY', { items: S('STRING') }),
   },
-  required: ['reply', 'mood', 'revealed'],
+  required: ['reply', 'mood', 'revealed', 'player_options'],
 });
 
 /**
@@ -235,8 +236,14 @@ export interface TalkContext {
   seed: number; tick: number; name: string; role: string; district: string; era: string; traitWords: string; moodWords: string;
   opinion: number; beliefs: string[]; situation: string; revealText: string; maxReveal: RevealLevel; message: string;
   npcIds: string[];
+  recentLines: string[];
+  people: string[];
+  /** when the NPC opens the conversation (no player message), how it came about */
+  opening?: string;
 }
-export interface TalkResult { reply: string; mood: string; convinced: number | null; player_claim: string | null; accused_id?: string | null; revealed: RevealLevel }
+export interface TalkResult { reply: string; mood: string; convinced: number | null; player_claim: string | null; accused_id?: string | null; revealed: RevealLevel; player_options?: string[] }
+
+const VOICE_RULES = `Sound like a real person, not a chatbot: contractions, interruptions, half-sentences, specific details from what you believe, a touch of humour or menace that fits you. No stock phrases, no narration, no stage directions, no emojis. Never start with "Listen" or "Whoa". Every reply must use fresh wording.`;
 
 export async function talk(ctx: TalkContext): Promise<TalkResult | null> {
   const revealRule = ctx.maxReveal === 'none'
@@ -247,11 +254,30 @@ Mood: ${ctx.moodWords}. Opinion of the player: ${ctx.opinion} on a -5 to +5 scal
 What you believe: ${ctx.beliefs.length ? ctx.beliefs.join(' | ') : 'nothing of note'}. What just happened: ${ctx.situation}.
 ${revealRule} Never invent other secrets.
 If the player makes a claim or an excuse, judge how convincing it is to YOU, given your traits and what you know: convinced 0-5, copy the claim into player_claim, and set accused_id to the npc id the claim blames (one of ${ctx.npcIds.join(', ')}) or null. A claim that contradicts something you saw yourself scores 0-1. If the player makes no claim, convinced is null.
+${VOICE_RULES} The only people who exist in this world are: ${ctx.people.join(', ')} and the player. Never mention anyone else by name.
+${ctx.recentLines.length ? `Things you already said (do NOT repeat these or their phrasing): ${ctx.recentLines.map((l) => `"${l}"`).join(' / ')}` : ''}
+player_options: exactly 3 short things the player could say next (max 12 words each), written in the player's own voice, each a different tactic that fits what YOU just said (for example: deny, blame a named person, ask a question, bargain, change the subject). They must reference the actual topic of your reply.
 Reply in character and in your era's voice, max 40 words.`;
-  const user = ctx.message ? `The player says: "${ctx.message}"` : 'The player approaches you.';
+  const user = ctx.message ? `The player says: "${ctx.message}"` : (ctx.opening ?? 'The player walks up to you. Open the conversation in a way that fits your mood and what you believe.');
   const r = await callJson<TalkResult>({ call: 'talk', tier: 'fast', system, user, schema: TALK_SCHEMA, temperature: 0.7, cacheParts: [ctx.seed, ctx.tick, system, user] });
   if (!r || typeof r.data.reply !== 'string') return null;
-  return r.data;
+  const opts = Array.isArray(r.data.player_options) ? r.data.player_options.filter((o) => typeof o === 'string' && o.trim()).slice(0, 3) : [];
+  return { ...r.data, player_options: opts };
+}
+
+// ---- CALL 3b: short in-world lines (barks, reactions, greetings) in batches of variants ---------
+const LINES_SCHEMA: Schema = S('OBJECT', { properties: { lines: S('ARRAY', { items: S('STRING') }) }, required: ['lines'] });
+
+export async function lines(ctx: { seed: number; salt: number; name: string; role: string; district: string; era: string; traitWords: string; moodWords: string; beliefs: string[]; situation: string; recentLines: string[]; people: string[]; n: number }): Promise<string[] | null> {
+  const system = `You write what ${ctx.name}, a ${ctx.role} in ${ctx.district} (${ctx.era}), says out loud. Traits: ${ctx.traitWords}. Mood: ${ctx.moodWords}.
+What they believe: ${ctx.beliefs.length ? ctx.beliefs.join(' | ') : 'nothing of note'}.
+${VOICE_RULES} The only people who exist in this world are: ${ctx.people.join(', ')} and the player. Never mention anyone else by name.
+${ctx.recentLines.length ? `Already said, never reuse: ${ctx.recentLines.map((l) => `"${l}"`).join(' / ')}` : ''}
+Return ${ctx.n} different lines (max 18 words each), each with a clearly different wording and attitude, in the era's voice.`;
+  const user = `Situation: ${ctx.situation}`;
+  const r = await callJson<{ lines: string[] }>({ call: 'lines', tier: 'fast', system, user, schema: LINES_SCHEMA, temperature: 1.0, cacheParts: [ctx.seed, ctx.salt, system, user] });
+  if (!r || !Array.isArray(r.data.lines)) return null;
+  return r.data.lines.filter((l) => typeof l === 'string' && l.trim()).map((l) => l.trim()).slice(0, ctx.n);
 }
 
 // ---- CALL 4 (stretch): NPC portraits with Gemini's image model, cached to disk ----------------

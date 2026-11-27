@@ -161,6 +161,7 @@ export async function runTick(world: WorldState, decide: Decider): Promise<TickR
     const target = d.target ? npcById(world, d.target) : undefined;
     npc.last_line = d.line;
     npc.last_thought = d.thought;
+    if (d.line) npc.recent_lines = [...(npc.recent_lines ?? []), d.line].slice(-5);
     npc.mood = strongestEmotion(npc).name;
     npc.model = model ?? (valid ? 'rules' : 'rules (fallback)');
     result.decisions.push({ ...d, npc_name: npc.name, target_name: target?.name ?? null, valid, invalid_reason: reason, new_claim_id: applied.new_claim_id, new_claim_text: applied.new_claim_id ? world.claims[applied.new_claim_id].text : null, applied_emotions: applied.emotions, model: npc.model });
@@ -178,11 +179,11 @@ export async function runTick(world: WorldState, decide: Decider): Promise<TickR
     }
   }
 
-  // 7. Police wanted levels and chase.
+  // 7. Police wanted levels and chase (even 1+ report makes police run over to question/investigate!).
   for (const cop of world.npcs.filter((n) => n.is_police && n.alive)) {
     const reports = believedClaims(world, cop).filter((c) => (c.accused_id === 'player' || c.event_id) && c.severity >= 2);
-    cop.wanted_level = Math.min(5, reports.length);
-    cop.chasing_player = cop.wanted_level >= 3 && cop.cluster === world.player.cluster;
+    cop.wanted_level = Math.min(5, Math.max(cop.wanted_level, reports.length));
+    cop.chasing_player = cop.wanted_level >= 1 && cop.cluster === world.player.cluster;
   }
 
   // 8. Exposure check: a true, low-distortion claim naming the traitor, believed by the district leader.

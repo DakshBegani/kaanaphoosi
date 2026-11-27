@@ -24,8 +24,31 @@ export interface ActResult {
   max_reveal?: RevealLevel;
   player_claim?: string | null;
   learned_claim?: Claim | null;
+  player_options?: string[];
   source: 'gemini' | 'rules';
   exposed: string[];
+}
+
+export type OpeningKind = 'approach' | 'police_stop' | 'confront';
+
+function remember(npc: NPC, line: string) {
+  if (!line) return;
+  npc.recent_lines = [...(npc.recent_lines ?? []), line].slice(-5);
+}
+
+/** How the NPC opens a conversation, built from real state so Gemini never has to invent the context. */
+function openingText(world: WorldState, npc: NPC, kind: OpeningKind): string {
+  const about = npc.beliefs.filter((b) => b.status !== 'disbelieved').map((b) => world.claims[b.claim_id]).filter((c) => c && c.accused_id === 'player');
+  const saw = npc.saw_player_at.length > 0;
+  const freshest = about.sort((a, b) => b.tick - a.tick)[0];
+  if (kind === 'police_stop') {
+    const basis = saw ? 'you watched the player do it with your own eyes' : freshest ? `you are acting on reports: "${freshest.text}" (told to you by ${npc.beliefs.find((b) => b.claim_id === freshest.id)?.sources.map((s) => npcById(world, s)?.name ?? s).join(', ')})` : 'you have a bad feeling about this stranger';
+    return `You are the law here and you just stopped the player in the street. Wanted level ${npc.wanted_level} of 5. ${basis}. Open with what you want from them: ${saw ? 'you are arresting or drawing on them, no questions' : 'you demand an explanation and watch their reaction'}.`;
+  }
+  if (kind === 'confront') {
+    return `You just walked up to the player to confront them${freshest ? ` about this: "${freshest.text}"` : ''}. Say what you came to say, in your own words, with your mood showing.`;
+  }
+  return `The player walks up to you${freshest ? `. You hold this against them: "${freshest.text}"` : ''}. Greet or challenge them the way someone with your traits and mood would, and hint at what is on your mind.`;
 }
 
 // ---- Rob / free-form event ----------------------------------------------------------------------
@@ -49,6 +72,32 @@ export async function playerEvent(world: WorldState, text: string, readEvent: Re
   if (/rob|brief ?case|steal|stole|took/i.test(facts.action) && facts.severity >= 2) {
     cash_delta = facts.severity >= 3 ? 1500 : 200;
     world.player.cash += cash_delta;
+  }
+  if (facts.severity >= 4) {
+    const cop = policeOf(world, cluster);
+    if (cop) {
+      const report = addClaim(world, {
+        root_id: res.root.root_id,
+        text: `${res.reactions.some((r) => r.saw_player) ? world.player.name : 'A suspect'} ${facts.action}`,
+        parent: res.root.id,
+        teller: 'witness',
+        tick: world.tick,
+        distortion: 0,
+        secret: null,
+        accused_id: 'player',
+        event_id: res.event.id,
+        severity: facts.severity,
+        threatens: [],
+        facts: facts.facts,
+      });
+      const { belief } = hearClaim(world, cop, report, 'witness', true, 0.75);
+      belief.strength = Math.max(belief.strength, BELIEVE_AT);
+      belief.status = 'believed';
+      cop.wanted_level = Math.min(5, Math.max(cop.wanted_level + (facts.severity >= 5 ? 3 : 2), 2));
+      cop.chasing_player = true;
+      bump(cop, 'suspicion', 2);
+      bump(cop, 'anger', 2);
+    }
   }
   world.log.push({ tick: world.tick, npc_id: 'player', npc_name: world.player.name, action: 'player', target: facts.victim_id, line: facts.action, thought: facts.facts.join('; '), claim_id: res.root.id, source });
   return { ...res, facts, source, cash_delta };
@@ -114,15 +163,18 @@ function talkContext(world: WorldState, npc: NPC, situation: string, message: st
     traitWords: traitWords(npc.traits), moodWords: moodWords(npc), opinion: npc.opinion_of_player,
     beliefs, situation, revealText: revealText(world, npc, claim, max), maxReveal: max, message,
     npcIds: world.npcs.filter((n) => n.alive).map((n) => n.id),
+    recentLines: npc.recent_lines ?? [],
+    people: world.npcs.filter((n) => n.alive && n.id !== npc.id).map((n) => `${n.name} (${n.role})`),
   };
 }
 
 const REVEAL_RANK: Record<RevealLevel, number> = { none: 0, source: 1, truth: 2 };
 
 /** Run Call 3 (or the mock), enforce the reveal cap and the anti-sycophancy cap, apply any reveal. */
-async function converse(world: WorldState, npc: NPC, situation: string, message: string, claim: Claim | undefined, talkFn: TalkFn, kind: string): Promise<ActResult> {
+async function converse(world: WorldState, npc: NPC, situation: string, message: string, claim: Claim | undefined, talkFn: TalkFn, kind: string, opening?: string): Promise<ActResult> {
   const max = maxReveal(world, npc, claim);
   const ctx = talkContext(world, npc, situation, message, claim, max);
+  if (opening) ctx.opening = opening;
   let r: TalkResult | null = null;
   let source: 'gemini' | 'rules' = 'rules';
   try { r = await talkFn(ctx); if (r) source = 'gemini'; } catch { r = null; }
@@ -150,8 +202,19 @@ async function converse(world: WorldState, npc: NPC, situation: string, message:
   }
   npc.mood = r.mood;
   npc.last_line = r.reply;
+  remember(npc, r.reply);
   world.log.push({ tick: world.tick, npc_id: npc.id, npc_name: npc.name, action: 'player', target: 'player', line: r.reply, thought: `${kind}: ${situation}${r.convinced != null ? `, convinced ${r.convinced}` : ''}${r.revealed !== 'none' ? `, revealed ${r.revealed}` : ''}`, claim_id: claim?.id ?? null, source });
-  return { ok: true, npc_id: npc.id, action: kind, outcome: situation, reply: r.reply, mood: r.mood, convinced: r.convinced ?? null, convinced_raw, revealed: r.revealed, max_reveal: max, player_claim: r.player_claim ?? null, learned_claim: learned, source, exposed: [] };
+  return { ok: true, npc_id: npc.id, action: kind, outcome: situation, reply: r.reply, mood: r.mood, convinced: r.convinced ?? null, convinced_raw, revealed: r.revealed, max_reveal: max, player_claim: r.player_claim ?? null, learned_claim: learned, player_options: r.player_options ?? [], source, exposed: [] };
+}
+
+/** Short in-world lines for a situation (barks, reactions). Rules mode gets one plain line. */
+export async function npcLines(world: WorldState, npcId: string, situation: string, n: number, salt: number, linesFn: (ctx: Parameters<typeof import('../gemini').lines>[0]) => Promise<string[] | null>): Promise<{ lines: string[]; source: 'gemini' | 'rules' }> {
+  const npc = requireNpc(world, npcId);
+  const ctx = talkContext(world, npc, situation, '', undefined, 'none');
+  let out: string[] | null = null;
+  try { out = await linesFn({ seed: world.seed, salt, name: npc.name, role: npc.role, district: ctx.district, era: ctx.era, traitWords: ctx.traitWords, moodWords: ctx.moodWords, beliefs: ctx.beliefs, situation, recentLines: npc.recent_lines ?? [], people: ctx.people, n }); } catch { out = null; }
+  if (out && out.length) { remember(npc, out[0]); return { lines: out, source: 'gemini' }; }
+  return { lines: [neutralLine(npc)], source: 'rules' };
 }
 
 function isExcuse(message: string): boolean {
@@ -225,7 +288,8 @@ function mockTalk(world: WorldState, npc: NPC, message: string, claim: Claim | u
       reply = era === '1899' ? "Howdy. Something on your mind?" : era === '1986' ? "Hey. What do you want?" : "Sup. What you need?";
     }
   }
-  return { reply, mood, convinced, player_claim, accused_id, revealed };
+  const player_options = kind === 'talk' ? ["Wasn't me. I just got here.", 'Who told you that?', "Let's say I know something. What's it worth?"] : [];
+  return { reply, mood, convinced, player_claim, accused_id, revealed, player_options };
 }
 
 function situationLine(npc: NPC, situation: string): string {
@@ -241,9 +305,13 @@ function situationLine(npc: NPC, situation: string): string {
 }
 
 // ---- Player actions -----------------------------------------------------------------------------
-export async function talkTo(world: WorldState, npcId: string, message: string, talkFn: TalkFn): Promise<ActResult> {
+export async function talkTo(world: WorldState, npcId: string, message: string, talkFn: TalkFn, openingKind?: OpeningKind): Promise<ActResult> {
   const npc = requireNpc(world, npcId);
   const claim = freshestClaim(world, npc);
+  if (!message.trim()) {
+    // The NPC opens the conversation: no claim to judge, just an in-character opening with reply options.
+    return converse(world, npc, openingKind === 'police_stop' ? 'you stopped the player' : openingKind === 'confront' ? 'you are confronting the player' : 'the player walks up to you', '', claim, talkFn, 'talk', openingText(world, npc, openingKind ?? 'approach'));
+  }
   const truthShown = truthClaimIn(world, message);
   const situation = truthShown
     ? `the player talks to you and repeats, word for word, what ${npcById(world, truthShown.teller)?.name ?? 'someone'} confessed to them: "${truthShown.text}". That is hard evidence, weigh it seriously`
@@ -273,11 +341,20 @@ export async function talkTo(world: WorldState, npcId: string, message: string, 
           if (c?.accused_id === 'player' && !b.saw) { b.strength = (1 - lam) * b.strength + lam * (1 - res.convinced / 5); b.status = labelOf(b.strength); }
         }
       }
+      // Convincing a police officer with a plausible alibi drops active pursuit/wanted heat.
+      if (npc.is_police) {
+        npc.wanted_level = Math.max(0, npc.wanted_level - 2);
+        if (npc.wanted_level === 0) npc.chasing_player = false;
+      }
       res.exposed = checkExposure(world);
     } else if (res.convinced <= 1 || (isExcuse(message) && npc.saw_player_at.length)) {
       // A lie the NPC can disprove (or an excuse to someone who watched the player do it).
       bump(npc, 'suspicion', 2);
       npc.opinion_of_player = Math.max(-5, npc.opinion_of_player - 2);
+      if (npc.is_police) {
+        npc.wanted_level = Math.min(5, Math.max(npc.wanted_level + 1, 3));
+        npc.chasing_player = true;
+      }
     }
   }
   return res;
@@ -295,6 +372,10 @@ export async function bribe(world: WorldState, npcId: string, amount: number | u
     npc.bribed = true;
     npc.opinion_of_player = Math.min(5, npc.opinion_of_player + 1);
     bump(npc, 'excitement', 1);
+    if (npc.is_police) {
+      npc.wanted_level = 0;
+      npc.chasing_player = false;
+    }
     // Retract: drop what they held against the player and spread a "nothing happened" version next tick.
     const about = claimsAboutPlayer(world, npc);
     for (const c of about) {
@@ -356,10 +437,40 @@ export function silence(world: WorldState, npcId: string): { ok: boolean; witnes
   npc.alive = false;
   npc.chasing_player = false;
   const cluster = npc.cluster;
-  // Everyone in the district is shaken; only the observant (>= 3) in range actually witness it.
   for (const n of npcsIn(world, cluster)) bump(n, 'fear', 3);
-  const res = witnessEvent(world, cluster, { action: `murdered ${npc.name}`, victim_id: null, severity: 5, facts: ['one person, alone', 'shot at close range', `${npc.name} is dead`] }, { at: npc.position, only: (n) => n.traits.observability >= 3 });
-  world.log.push({ tick: world.tick, npc_id: 'player', npc_name: world.player.name, action: 'player', target: npc.id, line: `silenced ${npc.name}`, thought: '', claim_id: null, source: 'rules' });
+  const res = witnessEvent(
+    world,
+    cluster,
+    { action: `gunned down ${npc.name} in the street`, victim_id: null, severity: 5, facts: ['gunshot echoed down the block', 'armed shooter in dark clothes', `${npc.name} was shot dead`] },
+    { at: npc.position },
+  );
+  // Police in the district hear the gunshot / witness screams and immediately start pursuing to question or arrest!
+  const cop = policeOf(world, cluster);
+  if (cop && cop.alive) {
+    const sawShooter = res.reactions.some((r) => r.saw_player);
+    const report = addClaim(world, {
+      root_id: res.root.root_id,
+      text: `${sawShooter ? world.player.name : 'A suspect matching your build'} shot ${npc.name} dead`,
+      parent: res.root.id,
+      teller: 'witness',
+      tick: world.tick,
+      distortion: 0,
+      secret: null,
+      accused_id: 'player',
+      event_id: res.event.id,
+      severity: 5,
+      threatens: [],
+      facts: [`${npc.name} shot dead`, 'gunshot heard across the district'],
+    });
+    const { belief } = hearClaim(world, cop, report, 'witness', true, 0.8);
+    belief.strength = Math.max(belief.strength, BELIEVE_AT);
+    belief.status = 'believed';
+    cop.wanted_level = Math.min(5, Math.max(cop.wanted_level + (sawShooter ? 3 : 2), 2));
+    cop.chasing_player = true;
+    bump(cop, 'suspicion', 3);
+    bump(cop, 'anger', 2);
+  }
+  world.log.push({ tick: world.tick, npc_id: 'player', npc_name: world.player.name, action: 'player', target: npc.id, line: `shot ${npc.name}`, thought: '', claim_id: res.root.id, source: 'rules' });
   return { ok: true, witnesses: res.reactions.map((r) => r.npc_id), event_id: res.event.id };
 }
 

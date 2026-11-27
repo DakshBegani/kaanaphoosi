@@ -22,9 +22,9 @@ export const R_SIGHT = 22;
  */
 export function perception(npc: NPC, at: Vec2, severity: number, occluded: boolean): number {
   const d = dist(npc.position, at);
-  const rHear = severity >= 3 ? 30 : 12;
+  const rHear = severity >= 5 ? 68 : severity >= 3 ? 30 : 12;
   const see = occluded ? 0 : Math.max(0, 1 - d / R_SIGHT);
-  const hear = 0.5 * Math.max(0, 1 - d / rHear);
+  const hear = 0.55 * Math.max(0, 1 - d / rHear);
   return Math.max(see, hear);
 }
 

@@ -3,13 +3,14 @@ import express, { type Request, type Response } from 'express';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bribe, interrogate, playerEvent, silence, talkTo, threaten } from './engine/actions';
+import { bribe, interrogate, npcLines, playerEvent, silence, talkTo, threaten, type OpeningKind } from './engine/actions';
 import { fallbackDecision } from './engine/fallback';
 import { allowedActions } from './engine/guardrails';
 import { runTick, type Decider, type TickPayload } from './engine/tick';
 import type { Preset, WorldState } from './engine/types';
 import { buildWorld, npcById, publicState } from './engine/world';
 import * as gemini from './gemini';
+import { prewarmSpeech, streamSpeech, warmUpTts } from './tts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -58,6 +59,7 @@ export function createApp(initial?: Session) {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
   let session: Session = initial ?? newSession();
+  warmUpTts();
 
   const state = () => ({ ...publicState(session.world), last_api: session.lastApi, last_tick: session.lastTick, usage: gemini.usage });
 
@@ -103,6 +105,8 @@ export function createApp(initial?: Session) {
     const w = session.world;
     syncPositions(w, req.body);
     const result = await runTick(w, deciderFor(w));
+    // Start synthesising every spoken line now, so audio is ready when the client shows the bubble.
+    prewarmSpeech(result.decisions.filter((d) => d.line).map((d) => ({ text: d.line, speakerId: d.npc_id })));
     session.lastTick = result;
     session.lastApi = { call: 'agent_tick', source: result.source, request_agents: result.active, raw: gemini.lastRaw, result };
     return { ...result, state: state() };
@@ -122,13 +126,17 @@ export function createApp(initial?: Session) {
       default: throw new Error(`unknown action ${action}`);
     }
     session.lastApi = { call: action, raw: gemini.lastRaw, result: r };
+    const reply = (r as { reply?: string }).reply;
+    if (reply) prewarmSpeech([{ text: reply, speakerId: String(npc_id) }]);
     return { ...(r as object), state: state() };
   }));
 
   app.post('/api/talk', wrap(async (req) => {
     const w = session.world;
     syncPositions(w, req.body);
-    const r = await talkTo(w, String(req.body?.npc_id), String(req.body?.message ?? ''), gemini.talk);
+    const kind = ['approach', 'police_stop', 'confront'].includes(req.body?.situation) ? (req.body.situation as OpeningKind) : undefined;
+    const r = await talkTo(w, String(req.body?.npc_id), String(req.body?.message ?? ''), gemini.talk, kind);
+    if (r.reply) prewarmSpeech([{ text: r.reply, speakerId: String(req.body?.npc_id) }]);
     session.lastApi = { call: 'talk', raw: gemini.lastRaw, result: r };
     return { ...r, state: state() };
   }));
@@ -146,6 +154,47 @@ export function createApp(initial?: Session) {
   }));
 
   app.get('/api/usage', wrap(() => ({ ...gemini.usage, log: gemini.callLog.slice(-50) })));
+
+  // Short in-world lines (barks, reactions) in batches of variants; audio is prewarmed for all of them.
+  app.post('/api/lines', wrap(async (req) => {
+    const w = session.world;
+    syncPositions(w, req.body);
+    const npc_id = String(req.body?.npc_id ?? '');
+    const situation = String(req.body?.situation ?? '').slice(0, 400);
+    const n = Math.max(1, Math.min(6, Number(req.body?.n ?? 4)));
+    const salt = Number(req.body?.salt ?? 0) | 0;
+    const r = await npcLines(w, npc_id, situation, n, salt, gemini.lines);
+    prewarmSpeech(r.lines.map((text) => ({ text, speakerId: npc_id })));
+    return r;
+  }));
+
+  // Voice: streams raw 16-bit mono PCM (sample rate in X-Sample-Rate) so the first syllable plays in < 1 s.
+  app.post('/api/tts', async (req, res) => {
+    const text = String(req.body?.text ?? '').trim();
+    const speakerId = String(req.body?.speaker_id ?? 'drifter');
+    const female = Boolean(req.body?.female);
+    if (!text) { res.status(400).json({ error: 'empty text' }); return; }
+    let started = false;
+    try {
+      const used = await streamSpeech({ text, speakerId, female }, {
+        start: (rate) => {
+          started = true;
+          res.status(200);
+          res.setHeader('Content-Type', 'audio/l16');
+          res.setHeader('X-Sample-Rate', String(rate));
+          res.setHeader('Cache-Control', 'no-store');
+          res.flushHeaders();
+        },
+        write: (chunk) => { if (!res.writableEnded) res.write(chunk); },
+        end: () => { if (!res.writableEnded) res.end(); },
+      });
+      if (!used && !started) res.status(503).json({ error: 'tts unavailable' });
+      else if (!res.writableEnded) res.end();
+    } catch (err) {
+      if (!started) res.status(500).json({ error: (err as Error).message });
+      else res.end();
+    }
+  });
 
   // Stretch: generate missing NPC portraits (one image call each, cached on disk, served from /assets/portraits).
   app.post('/api/portraits', wrap(async () => {

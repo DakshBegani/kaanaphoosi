@@ -1,6 +1,7 @@
-// Side panel (Tab): Inspector, Agent log, Rumour map, API, Settings. Cost counter stays in the HUD.
+// Side panel (Tab): Inspector, Agent log, Rumour map, API, Settings — with crisp PNG portraits everywhere.
 import type { Claim, NPC, WorldState } from '../../server/engine/types';
 import { api, type FullState } from '../api';
+import { portraitUrl } from '../actors/npc';
 
 type Tab = 'inspector' | 'log' | 'rumours' | 'api' | 'settings';
 
@@ -13,17 +14,35 @@ export class Panel {
   selected: string | null = null;
   onReset: (() => void) | null = null;
   onState: ((s: FullState) => void) | null = null;
+  onClose: (() => void) | null = null;
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement('div');
     this.root.className = 'panel';
+
+    const topBar = document.createElement('div');
+    topBar.className = 'panel-header';
+    topBar.innerHTML = `<span>CROSSROADS DOSSIER</span>`;
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'panel-close';
+    closeBtn.textContent = '✕';
+    closeBtn.onclick = () => this.onClose?.();
+    topBar.appendChild(closeBtn);
+
     this.tabs = document.createElement('div');
     this.tabs.className = 'panel-tabs';
     this.body = document.createElement('div');
     this.body.className = 'panel-body';
-    this.root.append(this.tabs, this.body);
+    this.root.append(topBar, this.tabs, this.body);
     parent.appendChild(this.root);
-    const names: [Tab, string][] = [['inspector', 'Inspector'], ['log', 'Agent log'], ['rumours', 'Rumour map'], ['api', 'API'], ['settings', 'Settings']];
+
+    const names: [Tab, string][] = [
+      ['inspector', 'Inspector'],
+      ['log', 'Agent Log'],
+      ['rumours', 'Rumours'],
+      ['api', 'Raw JSON'],
+      ['settings', 'Settings'],
+    ];
     for (const [id, label] of names) {
       const b = document.createElement('button');
       b.textContent = label;
@@ -54,36 +73,85 @@ export class Panel {
   }
 
   private renderInspector(s: FullState) {
-    const sel = document.createElement('select');
-    for (const n of s.npcs) { const o = document.createElement('option'); o.value = n.id; o.textContent = `${n.name}${n.alive ? '' : ' (dead)'}`; sel.appendChild(o); }
-    sel.value = this.selected ?? s.npcs[0]?.id ?? '';
-    sel.onchange = () => { this.selected = sel.value; this.render(); };
-    this.body.appendChild(sel);
-    const npc = s.npcs.find((n) => n.id === sel.value);
+    // Quick visual portrait strip so switching NPCs is visual and instant!
+    const strip = document.createElement('div');
+    strip.className = 'npc-strip';
+    const currentId = this.selected && s.npcs.some((n) => n.id === this.selected) ? this.selected : (s.npcs[0]?.id ?? '');
+    this.selected = currentId;
+
+    for (const n of s.npcs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'strip-avatar' + (n.id === currentId ? ' on' : '') + (!n.alive ? ' dead' : '');
+      btn.title = `${n.name} (${n.role})`;
+      btn.innerHTML = `<img src="${portraitUrl(n.id)}" alt="${esc(n.name)}" />`;
+      btn.onclick = () => { this.selected = n.id; this.render(); };
+      strip.appendChild(btn);
+    }
+    this.body.appendChild(strip);
+
+    const npc = s.npcs.find((n) => n.id === currentId);
     if (!npc) return;
     const cluster = s.clusters.find((c) => c.id === npc.cluster)?.name ?? npc.cluster;
+
     const head = document.createElement('div');
     head.className = 'insp-head';
-    head.innerHTML = `<div class="portrait" style="background:${npc.colour}" id="portrait-${npc.id}"></div><div><b>${npc.name}</b><br><small>${npc.role} · ${cluster}</small><br><small>opinion of you: <b>${npc.opinion_of_player > 0 ? '+' : ''}${npc.opinion_of_player}</b> · mood: ${npc.mood}${npc.is_police ? ` · wanted level ${npc.wanted_level}` : ''}</small>${npc.bribed ? '<br><small class="tag">bribed</small>' : ''}${npc.threatened ? '<br><small class="tag">threatened</small>' : ''}</div>`;
+    head.innerHTML = `
+      <div class="portrait-box" style="--npc-col:${npc.colour}">
+        <img class="portrait-img" src="${portraitUrl(npc.id)}" alt="${esc(npc.name)}" />
+      </div>
+      <div class="insp-meta">
+        <div class="insp-name">${esc(npc.name)} ${!npc.alive ? '<span class="tag bad">silenced</span>' : ''}</div>
+        <div class="insp-sub">${esc(npc.role)} · ${esc(cluster)}</div>
+        <div class="insp-stats">
+          <span>Opinion: <b>${npc.opinion_of_player > 0 ? '+' : ''}${npc.opinion_of_player}</b></span>
+          <span>Mood: <b>${esc(npc.mood)}</b></span>
+          ${npc.is_police ? `<span>Wanted: <b>${npc.wanted_level}★</b></span>` : ''}
+        </div>
+        <div class="insp-tags">
+          ${npc.bribed ? '<span class="tag">bribed</span>' : ''}
+          ${npc.threatened ? '<span class="tag bad">threatened</span>' : ''}
+        </div>
+      </div>
+    `;
     this.body.appendChild(head);
-    const img = new Image();
-    img.src = `/assets/portraits/${npc.id}.png`;
-    img.onload = () => { const p = head.querySelector('.portrait') as HTMLDivElement; p.style.backgroundImage = `url(${img.src})`; p.style.backgroundSize = 'cover'; };
-    this.body.appendChild(bars('Traits', Object.entries(npc.traits), 5, '#ffd24f'));
-    this.body.appendChild(bars('Emotions', Object.entries(npc.emotions), 5, '#ff6a6a'));
-    const h = document.createElement('h4'); h.textContent = `Beliefs (${npc.beliefs.length})`; this.body.appendChild(h);
-    const list = document.createElement('div'); list.className = 'beliefs';
+
+    if (npc.last_thought || npc.last_line) {
+      const quote = document.createElement('div');
+      quote.className = 'insp-quote';
+      quote.innerHTML = `
+        ${npc.last_line ? `<div class="q-line">“${esc(npc.last_line)}”</div>` : ''}
+        ${npc.last_thought ? `<div class="q-thought">💭 ${esc(npc.last_thought)} ${npc.model ? `<small>(${esc(npc.model)})</small>` : ''}</div>` : ''}
+      `;
+      this.body.appendChild(quote);
+    }
+
+    this.body.appendChild(bars('Personality Traits', Object.entries(npc.traits), 5, '#ffd24f'));
+    this.body.appendChild(bars('Current Emotions', Object.entries(npc.emotions), 5, '#ff6a7a'));
+
+    const h = document.createElement('h4');
+    h.textContent = `Held Rumours & Beliefs (${npc.beliefs.length})`;
+    this.body.appendChild(h);
+
+    const list = document.createElement('div');
+    list.className = 'beliefs';
     for (const b of [...npc.beliefs].sort((a, b) => b.last_heard - a.last_heard)) {
       const c = s.claims[b.claim_id];
       if (!c) continue;
       const row = document.createElement('div');
       row.className = `belief ${b.status}`;
       const src = b.sources.map((x) => x === 'witness' ? 'saw it' : x === 'player' ? 'you' : s.npcs.find((n) => n.id === x)?.name ?? x).join(', ');
-      row.innerHTML = `<div class="strength"><i style="width:${Math.round(b.strength * 100)}%"></i></div><div><span class="status">${b.status}</span> ${esc(c.text)}<br><small>from ${src} · tick ${b.tick_heard} · distortion ${c.distortion}${c.accused_id ? ` · accuses ${c.accused_id}` : ''}${b.reason ? ` · <i>${esc(b.reason)}</i>` : ''}</small></div>`;
+      row.innerHTML = `
+        <div class="strength"><i style="height:${Math.round(b.strength * 100)}%"></i></div>
+        <div>
+          <span class="status">${b.status} (${Math.round(b.strength * 100)}%)</span> ${esc(c.text)}
+          <br><small>from ${esc(src)} · tick ${b.tick_heard} · twist ${c.distortion}/4${c.accused_id ? ` · blames ${esc(c.accused_id)}` : ''}${b.reason ? ` · <i>${esc(b.reason)}</i>` : ''}</small>
+        </div>
+      `;
       list.appendChild(row);
     }
+    if (!npc.beliefs.length) list.innerHTML = '<p class="muted">No rumours heard yet.</p>';
     this.body.appendChild(list);
-    if (npc.last_thought) { const t = document.createElement('p'); t.className = 'muted'; t.innerHTML = `Last thought: <i>${esc(npc.last_thought)}</i>${npc.model ? ` <small>(${npc.model})</small>` : ''}`; this.body.appendChild(t); }
   }
 
   private renderLog(s: FullState) {
@@ -91,14 +159,31 @@ export class Panel {
     const entries = [...s.log].reverse();
     let lastTick = -1;
     for (const e of entries) {
-      if (e.tick !== lastTick) { const h = document.createElement('div'); h.className = 'log-tick'; h.textContent = `Tick ${e.tick}`; wrap.appendChild(h); lastTick = e.tick; }
+      if (e.tick !== lastTick) {
+        const h = document.createElement('div');
+        h.className = 'log-tick';
+        h.textContent = `Tick ${e.tick}`;
+        wrap.appendChild(h);
+        lastTick = e.tick;
+      }
       const row = document.createElement('div');
       row.className = `log-row ${e.source}`;
       const target = e.target ? s.npcs.find((n) => n.id === e.target)?.name ?? e.target : '';
-      row.innerHTML = `<b>${esc(e.npc_name)}</b> <span class="act">${e.action}</span>${target ? ` → ${esc(target)}` : ''}${e.line ? `<br>“${esc(e.line)}”` : ''}${e.thought ? `<br><i>${esc(e.thought)}</i>` : ''}<small>${e.model ?? e.source}</small>`;
+      const hasPortrait = s.npcs.some((n) => n.id === e.npc_id);
+      row.innerHTML = `
+        <div class="log-head">
+          ${hasPortrait ? `<img class="mini-port" src="${portraitUrl(e.npc_id)}" alt="" />` : ''}
+          <div>
+            <b>${esc(e.npc_name)}</b> <span class="act">${esc(e.action)}</span>${target ? ` → <b>${esc(target)}</b>` : ''}
+            <small>${esc(e.model ?? e.source)}</small>
+          </div>
+        </div>
+        ${e.line ? `<div class="log-line">“${esc(e.line)}”</div>` : ''}
+        ${e.thought ? `<div class="log-thought">💭 ${esc(e.thought)}</div>` : ''}
+      `;
       wrap.appendChild(row);
     }
-    if (!entries.length) wrap.innerHTML = '<p class="muted">Nothing yet. Rob the law office and press Next tick.</p>';
+    if (!entries.length) wrap.innerHTML = '<p class="muted">Nothing yet. Rob the law office or press Next Tick.</p>';
     this.body.appendChild(wrap);
   }
 
@@ -113,9 +198,19 @@ export class Panel {
       const el = document.createElement('div');
       el.className = 'claim';
       el.style.marginLeft = `${depth * 14}px`;
-      const teller = c.teller === 'witness' ? 'witnessed' : c.teller === 'truth' ? 'the truth' : c.teller === 'player' ? 'you' : s.npcs.find((n) => n.id === c.teller)?.name ?? c.teller;
+      const tellerNpc = s.npcs.find((n) => n.id === c.teller);
+      const teller = c.teller === 'witness' ? 'Witnessed' : c.teller === 'truth' ? 'Secret Truth' : c.teller === 'player' ? 'You' : tellerNpc?.name ?? c.teller;
       const h = holders(c.id);
-      el.innerHTML = `<div class="dist"><i style="width:${c.distortion * 25}%"></i></div><div><b>${esc(teller)}</b> <small>t${c.tick}${c.accused_id ? ` · accuses ${c.accused_id}` : ''}${h.length ? ` · held by ${h.join(', ')}` : ''}</small><br>${esc(c.text)}</div>`;
+      el.innerHTML = `
+        <div class="claim-left">
+          ${tellerNpc ? `<img class="mini-port" src="${portraitUrl(tellerNpc.id)}" alt="" />` : ''}
+          <div class="dist" title="Distortion ${c.distortion}/4"><i style="width:${Math.max(8, c.distortion * 25)}%"></i></div>
+        </div>
+        <div>
+          <b>${esc(teller)}</b> <small>t${c.tick} · twist ${c.distortion}/4${c.accused_id ? ` · accuses ${esc(c.accused_id)}` : ''}${h.length ? ` · held by ${esc(h.join(', '))}` : ''}</small>
+          <br>${esc(c.text)}
+        </div>
+      `;
       wrap.appendChild(el);
       for (const ch of byParent.get(c.id) ?? []) node(ch, depth + 1);
     };
@@ -133,10 +228,12 @@ export class Panel {
   private renderSettings(s: FullState) {
     const w = document.createElement('div'); w.className = 'settings';
     const modeRow = document.createElement('div'); modeRow.className = 'row';
-    modeRow.innerHTML = `<label>Decision maker</label>`;
+    modeRow.innerHTML = `<label>Brain Mode</label>`;
     const seg = document.createElement('div'); seg.className = 'seg';
     for (const m of ['agents', 'rules'] as const) {
-      const b = document.createElement('button'); b.textContent = m === 'agents' ? 'Agents (Gemini)' : 'Rules (utility AI)'; b.classList.toggle('on', s.mode === m);
+      const b = document.createElement('button');
+      b.textContent = m === 'agents' ? 'Gemini Agents' : 'Rules (Utility AI)';
+      b.classList.toggle('on', s.mode === m);
       b.onclick = async () => { const ns = await api.settings({ mode: m }); this.state = ns; this.onState?.(ns); this.render(); };
       seg.appendChild(b);
     }
@@ -151,7 +248,7 @@ export class Panel {
     const info = document.createElement('p'); info.className = 'muted';
     info.innerHTML = `Seed ${s.seed} · tick ${s.tick} · hour ${s.hour}:00 · ${s.usage?.mock ? 'MOCK mode (no API calls)' : `models: ${s.usage?.model_fast}${s.usage?.smart_enabled ? ` + ${s.usage?.model_smart}` : ''}`}`;
     w.appendChild(info);
-    const reset = document.createElement('button'); reset.className = 'btn'; reset.textContent = 'Reset world';
+    const reset = document.createElement('button'); reset.className = 'btn'; reset.textContent = 'Reset World';
     reset.onclick = () => this.onReset?.();
     w.appendChild(reset);
     this.body.appendChild(w);

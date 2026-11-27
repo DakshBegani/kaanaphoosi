@@ -38,6 +38,8 @@ Environment:
 | `MODEL_FAST` | Flash model for perception, decisions and dialogue (`gemini-3.8-flash`) |
 | `MODEL_SMART` | Gemini 4 Carbon, used for high-salience agents when `SMART_ENABLED=1` |
 | `MOCK_GEMINI=1` | no API calls, rules mode everywhere (tests, offline demos) |
+| `TTS_ENGINE` | `auto` (Gemini TTS when a key is present), `gemini`, `kokoro` (local Kokoro-82M, slow on CPU) or `macos` (`say`) |
+| `MODEL_TTS` | Gemini TTS model (`gemini-3.8-flash-tts`), streamed as PCM so speech starts in about a second |
 
 Controls: **WASD** move, **Shift** sprint, mouse look (click to capture), **E** talk/interrogate/bribe/threaten/silence,
 **R** rob the briefcase, **F** drive the red car, **Tab** side panel, **N** next tick, **M** sound.
@@ -82,6 +84,8 @@ flowchart LR
 | 2. Agent decision | Flash (Carbon for leaders/agitated agents when enabled), t=0.8, **one isolated call per agent** | action, line, thought, new claim, belief verdicts, emotion deltas | action must be in `allowed_actions`, target reachable, distortion capped, secret-leak check, else rules fallback |
 | 3. Talk and persuade | Flash, t=0.7 | in-character reply, `convinced 0-5`, `revealed` | `max_reveal` computed in code **before** the prompt; the prompt is projected so a secret the NPC may not reveal is never in the context; direct witnesses are capped at `round(5 * (1 - certainty))` |
 | 4. Portraits | Image model, once per NPC | stylised original portraits cached to disk | prompt forbids real people and existing characters |
+| 5. Voice | `gemini-3.8-flash-tts`, streamed | one distinct prebuilt voice and delivery style per character; every line is synthesised the moment it is written and cached | text and audio are shown together: the bubble appears when the first audio chunk plays |
+| 6. Lines | Flash, t=1.0 | batches of 4 variant lines for recurring situations (police shouts, reactions to a drawn gun) | each NPC remembers its last 5 lines and is told never to reuse them |
 
 Every response is JSON mode with a `responseSchema`, has an 8 s timeout, and is cached by
 `seed + tick + input hash` so a replay of the demo costs nothing. `usageMetadata` feeds a live cost counter.

@@ -16,15 +16,15 @@ export const SPAWN_OFFSET: Record<string, { x: number; z: number }> = {
   valentine: { x: 0, z: 18 },
 };
 
-const GROUND_COLOURS: Record<string, number> = { grove_street: 0x6b7f3a, ocean_beach: 0xd9c38a, valentine: 0x6b5a3e };
+const GROUND_COLOURS: Record<string, number> = { grove_street: 0x7da34d, ocean_beach: 0xf2dfad, valentine: 0x947958 };
 
 export function buildWorld(districts: DistrictDef[]): WorldBuild {
   const group = new THREE.Group();
   const colliders: Collider[] = [];
   const hotspots: Hotspot[] = [];
 
-  // Base ground: huge dark plane, then per-district patches and roads.
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshStandardMaterial({ color: 0x3f4a35, roughness: 1 }));
+  // Base ground: lush sunlit meadow plane, then per-district patches and roads.
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(700, 700), new THREE.MeshStandardMaterial({ color: 0x678f4b, roughness: 0.9 }));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   group.add(ground);

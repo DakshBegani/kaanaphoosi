@@ -138,7 +138,7 @@ export class PropBatch {
   build(): { lit: THREE.Mesh | null; glow: THREE.Mesh | null } {
     const litG = this.lit.length ? mergeGeometries(this.lit, false) : null;
     const glowG = this.glow.length ? mergeGeometries(this.glow, false) : null;
-    const lit = litG ? new THREE.Mesh(litG, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.05 })) : null;
+    const lit = litG ? new THREE.Mesh(litG, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.06 })) : null;
     const glow = glowG ? new THREE.Mesh(glowG, new THREE.MeshBasicMaterial({ vertexColors: true })) : null;
     if (lit) { lit.castShadow = true; lit.receiveShadow = true; }
     return { lit, glow };

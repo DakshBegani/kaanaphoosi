@@ -90,6 +90,7 @@ export interface NPC {
   saw_player_at: string[];   // event ids where this NPC identified the player
   last_line: string;
   last_thought: string;
+  recent_lines: string[];    // last few things they said, so they never repeat themselves
   mood: string;
   model?: string;            // which model decided for them last tick
 }
