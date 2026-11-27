@@ -3,8 +3,8 @@ FROM node:22-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 # kokoro-js (optional local TTS) drags in onnxruntime-node, whose installer tries to fetch CUDA builds.
-ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
-RUN npm ci --omit=optional
+ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm_config_onnxruntime_node_install_cuda=skip
+RUN npm ci
 COPY . .
 RUN npm run build
 
@@ -13,7 +13,7 @@ FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production PORT=8080
 COPY package*.json ./
-ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
+ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm_config_onnxruntime_node_install_cuda=skip
 RUN npm ci --omit=dev --omit=optional
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/public ./public
