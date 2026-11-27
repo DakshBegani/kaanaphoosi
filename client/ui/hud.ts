@@ -36,7 +36,7 @@ export class Hud {
     this.tickTimer = document.createElement('span'); this.tickTimer.className = 'tick-timer'; tickRow.appendChild(this.tickTimer);
     this.cost = el('div', 'cost'); tr.appendChild(this.cost);
     this.hint = el('div', 'hint'); this.root.appendChild(this.hint);
-    this.hint.innerHTML = '<b>WASD</b> move · <b>Shift</b> sprint · <b>mouse</b> look (click to capture) · <b>E</b> talk to NPC · <b>R</b> rob · <b>Tab</b> panel · <b>N</b> next tick';
+    this.hint.innerHTML = '<b>WASD</b> move · <b>Shift</b> sprint · <b>mouse</b> look (click to capture) · <b>E</b> talk · <b>R</b> rob · <b>F</b> drive · <b>Tab</b> panel · <b>N</b> tick · <b>M</b> sound';
     this.fragments = el('div', 'fragments'); this.root.appendChild(this.fragments);
     this.toasts = el('div', 'toasts'); this.root.appendChild(this.toasts);
     this.prompt = el('div', 'prompt'); this.root.appendChild(this.prompt);

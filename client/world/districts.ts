@@ -144,8 +144,7 @@ function buildOcean(d: DistrictDef) {
   p.box(0.9, 0.6, 0.3, 0x3a2a1a, lx - 2.5, 1.2, lz);       // briefcase
   p.box(0.7, 1.0, 0.7, 0x883322, lx - 3.8, 0.3, lz);       // chair
   p.collide(lx - 4.8, lz, 0.6, 10); p.collide(lx, lz - 4.8, 10, 0.6); p.collide(lx, lz + 4.8, 10, 0.6); p.collide(lx - 2.5, lz, 2.8, 1.4);
-  // red sports car parked outside
-  p.car(lx + 8, lz - 2, 0xe0202a, Math.PI / 2);
+  // (the red sports car outside is a live, drivable object added by the game, see actors/car.ts)
   // palms along the beach
   for (let i = 0; i < 8; i++) p.palm(cx + 22 + (i % 2) * 4, cz - 42 + i * 12, 8 + (i % 3));
   // beach umbrellas and lifeguard hut

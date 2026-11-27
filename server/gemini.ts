@@ -253,3 +253,34 @@ Reply in character and in your era's voice, max 40 words.`;
   if (!r || typeof r.data.reply !== 'string') return null;
   return r.data;
 }
+
+// ---- CALL 4 (stretch): NPC portraits with Gemini's image model, cached to disk ----------------
+export const MODEL_IMAGE = process.env.MODEL_IMAGE || 'gemini-3.1-flash-image';
+
+export async function portrait(opts: { id: string; name: string; role: string; era: string; colour: string; outFile: string }): Promise<{ ok: boolean; cached: boolean; error?: string }> {
+  if (existsSync(opts.outFile)) return { ok: true, cached: true };
+  if (isMock()) return { ok: false, cached: false, error: 'mock mode' };
+  const prompt = `A stylised, original low-poly video-game character portrait, head and shoulders, flat colours, soft rim light, dark background. ` +
+    `An invented character: a ${opts.role} from a ${opts.era} setting, wearing clothes in the colour ${opts.colour}. ` +
+    `Do not depict any real person or any existing copyrighted game character. No text, no logos, no watermark. Square composition.`;
+  const t0 = Date.now();
+  try {
+    const res = await ai().models.generateContent({ model: MODEL_IMAGE, contents: prompt, config: { responseModalities: ['IMAGE'] as never } });
+    const ms = Date.now() - t0;
+    const parts = res.candidates?.[0]?.content?.parts ?? [];
+    const img = parts.find((p) => p.inlineData?.data);
+    if (!img?.inlineData?.data) throw new Error('no image in response');
+    mkdirSync(join(opts.outFile, '..'), { recursive: true });
+    writeFileSync(opts.outFile, Buffer.from(img.inlineData.data, 'base64'));
+    usage.calls += 1;
+    usage.by_model[MODEL_IMAGE] = (usage.by_model[MODEL_IMAGE] ?? 0) + 1;
+    usage.cost_usd += Number(process.env.PRICE_IMAGE ?? 0.04);
+    callLog.push({ call: 'portrait', model: MODEL_IMAGE, ms, cached: false, ok: true, at: Date.now() });
+    return { ok: true, cached: false };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    usage.errors += 1;
+    callLog.push({ call: 'portrait', model: MODEL_IMAGE, ms: Date.now() - t0, cached: false, ok: false, error: msg.slice(0, 200), at: Date.now() });
+    return { ok: false, cached: false, error: msg.slice(0, 300) };
+  }
+}

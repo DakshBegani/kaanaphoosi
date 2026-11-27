@@ -19,6 +19,7 @@ export class Player {
   locked = false;
   velocity = new THREE.Vector3();
   snapped = false;
+  driving = false;
 
   constructor(public camera: THREE.PerspectiveCamera, canvas: HTMLCanvasElement, colour: THREE.ColorRepresentation = 0x2b2b33, hat: 'cap' | 'cowboy' | 'none' = 'none') {
     this.rig = makeCharacter(colour, { hat, seed: 3 });
@@ -55,7 +56,7 @@ export class Player {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) move.add(right);
     const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     const speed = (sprint ? this.speedRun : this.speedWalk) * (this.aiming ? 0.6 : 1);
-    const moving = move.lengthSq() > 0;
+    const moving = move.lengthSq() > 0 && !this.driving;
     if (moving) {
       move.normalize().multiplyScalar(speed * dt);
       const p = this.group.position;
@@ -86,7 +87,7 @@ export class Player {
 
     // camera: orbit behind the player, lower when aiming
     const target = this.group.position.clone().add(new THREE.Vector3(0, 1.7, 0));
-    const d = this.aiming ? this.dist * 0.55 : this.dist;
+    const d = this.aiming ? this.dist * 0.55 : this.driving ? this.dist * 1.6 : this.dist;
     const off = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch)).multiplyScalar(d);
     let want = target.clone().add(off);
     // Pull the camera in when a building would sit between it and the player.

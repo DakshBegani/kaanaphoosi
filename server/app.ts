@@ -147,6 +147,18 @@ export function createApp(initial?: Session) {
 
   app.get('/api/usage', wrap(() => ({ ...gemini.usage, log: gemini.callLog.slice(-50) })));
 
+  // Stretch: generate missing NPC portraits (one image call each, cached on disk, served from /assets/portraits).
+  app.post('/api/portraits', wrap(async () => {
+    const w = session.world;
+    const dir = [join(process.cwd(), 'public/assets/portraits'), join(here, '../../public/assets/portraits')][0];
+    const results: Record<string, unknown> = {};
+    for (const n of w.npcs) {
+      const era = n.home_cluster === 'valentine' ? '1899 American frontier town' : n.home_cluster === 'ocean_beach' ? '1986 neon beach city' : '1992 west-coast city street';
+      results[n.id] = await gemini.portrait({ id: n.id, name: n.name, role: n.role, era, colour: n.colour, outFile: join(dir, `${n.id}.png`) });
+    }
+    return results;
+  }));
+
   // Debug: what each NPC is allowed to do right now, and what the rules would pick.
   app.get('/api/debug/allowed', wrap(() => {
     const w = session.world;

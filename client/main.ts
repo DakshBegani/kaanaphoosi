@@ -6,6 +6,8 @@ import { api, type FullState, type Positions, type TickResponse } from './api';
 import { loadCharacterTemplate } from './actors/models';
 import { NpcActor, blocked } from './actors/npc';
 import { Player, isTyping } from './actors/player';
+import { Car } from './actors/car';
+import { Sound } from './ui/sound';
 import { Hud, radialMenu, textPrompt } from './ui/hud';
 import { Panel } from './ui/panel';
 import { buildWorld, districtAt, SPAWN_OFFSET, type Hotspot } from './world/districts';
@@ -40,6 +42,8 @@ class Game {
   nearHotspot: Hotspot | null = null;
   panelOpen = false;
   panel: Panel;
+  car!: Car;
+  sound = new Sound();
   onStateChange: ((s: FullState) => void)[] = [];
 
   constructor(public root: HTMLElement, state: FullState, character: string | null) {
@@ -73,6 +77,12 @@ class Game {
     this.player.pos.set(start.x + so.x, 0, start.z + so.z);
     this.player.yaw = Math.atan2(this.player.pos.x - start.x, this.player.pos.z - start.z);
     this.scene.add(this.player.group);
+
+    const carSpot = this.hotspots.find((h) => h.id === 'red_car')!;
+    this.car = new Car(carSpot.x, carSpot.z);
+    this.scene.add(this.car.group);
+    const startAudio = () => { this.sound.startMurmur(); window.removeEventListener('keydown', startAudio); window.removeEventListener('click', startAudio); };
+    window.addEventListener('keydown', startAudio); window.addEventListener('click', startAudio);
 
     this.applyState(state, true);
     this.drawMinimap();
@@ -190,6 +200,7 @@ class Game {
         if (d.target && d.target !== d.npc_id && this.npcs.has(d.target)) a.approach(d.target);
         if (d.action === 'confront_player' || d.action === 'blackmail_player') { a.mode = 'chase'; window.setTimeout(() => { if (a.mode === 'chase' && !a.state.chasing_player) a.mode = 'wander'; }, 7000); }
         a.say(d.line, d.thought, { police: d.action === 'call_police', ms: 12000 });
+        if (d.action === 'call_police') this.sound.alert(); else if (d.line) this.sound.pop(); else if (d.thought) this.sound.thought();
       }, delay);
       delay += 700;
     }
@@ -209,10 +220,29 @@ class Game {
   async onKey(e: KeyboardEvent) {
     if (isTyping() || document.body.classList.contains('menu-open')) return;
     if (e.code === 'KeyN') this.runTick();
+    if (e.code === 'KeyF') this.toggleCar();
+    if (e.code === 'KeyM') { this.sound.enabled = !this.sound.enabled; this.sound.setMurmur(0); this.hud.toast(`Sound ${this.sound.enabled ? 'on' : 'off'}`); }
     if (e.code === 'KeyE' && this.nearNpc) this.interact(this.nearNpc);
-    if (e.code === 'KeyR' && this.nearHotspot && (this.nearHotspot.id === 'briefcase' || this.nearHotspot.id === 'red_car')) this.rob(this.nearHotspot);
-    if (e.code === 'KeyR' && this.nearHotspot && this.nearHotspot.id !== 'briefcase' && this.nearHotspot.id !== 'red_car') this.hud.toast('Nothing worth taking here.');
+    if (e.code === 'KeyR' && this.nearHotspot?.id === 'briefcase') this.rob(this.nearHotspot);
+    else if (e.code === 'KeyR' && this.nearHotspot) this.hud.toast('Nothing worth taking here.');
     if (e.code === 'Tab') { e.preventDefault(); this.panelOpen = !this.panelOpen; document.body.classList.toggle('panel-open', this.panelOpen); this.panel.toggle(this.panelOpen); if (this.panelOpen) document.exitPointerLock?.(); }
+  }
+
+  toggleCar() {
+    if (this.car.driving) {
+      this.car.driving = false;
+      this.player.driving = false;
+      this.player.group.visible = true;
+      const side = new THREE.Vector3(-Math.sin(this.car.yaw) * 2.2, 0, -Math.cos(this.car.yaw) * 2.2);
+      this.player.pos.copy(this.car.pos).add(side);
+      this.hud.toast('You get out of the car.');
+      return;
+    }
+    if (this.car.pos.distanceTo(this.player.pos) > 4.5) return;
+    this.car.driving = true;
+    this.player.driving = true;
+    this.player.group.visible = false;
+    this.hud.toast('Driving: W/S accelerate, A/D steer, Space brake, F to get out.');
   }
 
   async rob(h: Hotspot) {
@@ -223,6 +253,7 @@ class Game {
       this.applyState(r.state);
       const seen = r.reactions.filter((x) => x.saw_player).map((x) => x.name);
       const heard = r.reactions.filter((x) => !x.saw_player).map((x) => x.name);
+      this.sound.cash();
       this.hud.toast(`+$${r.cash_delta} · severity ${r.facts.severity} · ${seen.length ? `seen by ${seen.join(', ')}` : 'nobody identified you'}${heard.length ? ` · ${heard.join(', ')} caught something` : ''}`, 'good');
       for (const x of r.reactions) this.npcs.get(x.npc_id)?.say(x.saw_player ? '!!' : '?!', undefined, { ms: 2500 });
       this.scheduleMicroTick();
@@ -279,8 +310,11 @@ class Game {
   frame() {
     const dt = Math.min(0.05, this.clock.getDelta());
     this.elapsed += dt;
+    if (this.car.driving) { this.car.update(dt, this.player.keys, this.colliders); this.player.pos.copy(this.car.pos); this.player.yaw = this.car.yaw - Math.PI / 2 + Math.PI; }
     this.player.update(dt, this.colliders);
-    for (const a of this.npcs.values()) a.update(dt, this.player.pos, this.npcs, this.colliders);
+    let crowd = 0;
+    for (const a of this.npcs.values()) { a.update(dt, this.player.pos, this.npcs, this.colliders); if (a.state.alive && a.pos.distanceTo(this.player.pos) < 25) crowd += 1; }
+    this.sound.setMurmur(0.03 + crowd * 0.035);
 
     const c = this.playerCluster();
     this.hud.setDistrict(c);
@@ -293,11 +327,14 @@ class Game {
     for (const a of this.npcs.values()) { if (!a.state.alive) continue; const d = a.pos.distanceTo(this.player.pos); if (d < nd) { nd = d; near = a; } }
     this.nearNpc = near;
     let hs: Hotspot | null = null;
-    for (const h of this.hotspots) if (Math.hypot(h.x - this.player.pos.x, h.z - this.player.pos.z) < h.radius) hs = h;
+    for (const h of this.hotspots) if (h.id !== 'red_car' && Math.hypot(h.x - this.player.pos.x, h.z - this.player.pos.z) < h.radius) hs = h;
     this.nearHotspot = hs;
+    const nearCar = !this.car.driving && this.car.pos.distanceTo(this.player.pos) < 4.5;
     if (near !== this.lastNear) { this.lastNear = near; if (near) this.panel.select(near.state.id); }
-    if (near) this.hud.setPrompt(`E · talk to ${near.state.name}`);
-    else if (hs) this.hud.setPrompt(hs.id === 'briefcase' ? `R · rob ${hs.label}` : hs.id === 'red_car' ? `R · steal the ${hs.label}` : hs.label);
+    if (this.car.driving) this.hud.setPrompt('F · get out');
+    else if (near) this.hud.setPrompt(`E · talk to ${near.state.name}`);
+    else if (hs) this.hud.setPrompt(hs.id === 'briefcase' ? `R · rob ${hs.label}` : hs.label);
+    else if (nearCar) this.hud.setPrompt('F · drive the red sports car');
     else this.hud.setPrompt(null);
 
     // ticks
