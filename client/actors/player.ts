@@ -88,7 +88,12 @@ export class Player {
     const target = this.group.position.clone().add(new THREE.Vector3(0, 1.7, 0));
     const d = this.aiming ? this.dist * 0.55 : this.dist;
     const off = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch)).multiplyScalar(d);
-    const want = target.clone().add(off);
+    let want = target.clone().add(off);
+    // Pull the camera in when a building would sit between it and the player.
+    for (let k = 1; k >= 0.2; k -= 0.1) {
+      const p = target.clone().add(off.clone().multiplyScalar(k));
+      if (!blocked(p.x, p.z, colliders, 0.3)) { want = p; break; }
+    }
     want.y = Math.max(0.8, want.y);
     if (!this.snapped) { this.camera.position.copy(want); this.snapped = true; }
     else this.camera.position.lerp(want, Math.min(1, dt * 10));

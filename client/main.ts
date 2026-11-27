@@ -7,6 +7,7 @@ import { loadCharacterTemplate } from './actors/models';
 import { NpcActor, blocked } from './actors/npc';
 import { Player, isTyping } from './actors/player';
 import { Hud, radialMenu, textPrompt } from './ui/hud';
+import { Panel } from './ui/panel';
 import { buildWorld, districtAt, SPAWN_OFFSET, type Hotspot } from './world/districts';
 import type { Collider } from './world/props';
 import { Lighting } from './world/lighting';
@@ -38,6 +39,7 @@ class Game {
   nearNpc: NpcActor | null = null;
   nearHotspot: Hotspot | null = null;
   panelOpen = false;
+  panel: Panel;
   onStateChange: ((s: FullState) => void)[] = [];
 
   constructor(public root: HTMLElement, state: FullState, character: string | null) {
@@ -53,6 +55,9 @@ class Game {
     this.labels.domElement.className = 'labels';
     root.appendChild(this.labels.domElement);
     this.hud = new Hud(root);
+    this.panel = new Panel(root);
+    this.panel.onState = (s) => this.applyState(s);
+    this.panel.onReset = () => this.reset();
     this.lighting = new Lighting(this.scene);
 
     const built = buildWorld(state.clusters);
@@ -112,7 +117,22 @@ class Game {
     this.lighting.hour = s.hour;
     this.updateWanted();
     for (const b of s.banners ?? []) if (b.startsWith('Exposed!')) this.hud.showExposed(b);
+    this.panel.update(s);
     for (const h of this.onStateChange) h(s);
+  }
+
+  async reset() {
+    const mode = this.state.mode;
+    const s = await api.world({ mode, character: this.state.player.character });
+    for (const a of this.npcs.values()) { this.scene.remove(a.group); }
+    this.npcs.clear();
+    this.applyState(s, true);
+    const start = s.clusters.find((c) => c.id === s.player.cluster)!;
+    const so = SPAWN_OFFSET[start.id] ?? { x: 0, z: 8 };
+    this.player.pos.set(start.x + so.x, 0, start.z + so.z);
+    this.tickCountdown = TICK_SECONDS;
+    this.microTickAt = null;
+    this.hud.toast(`World reset (${mode} mode, seed ${s.seed})`);
   }
 
   /** Move a spawn point out of any building it landed in. */
@@ -192,7 +212,7 @@ class Game {
     if (e.code === 'KeyE' && this.nearNpc) this.interact(this.nearNpc);
     if (e.code === 'KeyR' && this.nearHotspot && (this.nearHotspot.id === 'briefcase' || this.nearHotspot.id === 'red_car')) this.rob(this.nearHotspot);
     if (e.code === 'KeyR' && this.nearHotspot && this.nearHotspot.id !== 'briefcase' && this.nearHotspot.id !== 'red_car') this.hud.toast('Nothing worth taking here.');
-    if (e.code === 'Tab') { e.preventDefault(); this.panelOpen = !this.panelOpen; document.body.classList.toggle('panel-open', this.panelOpen); }
+    if (e.code === 'Tab') { e.preventDefault(); this.panelOpen = !this.panelOpen; document.body.classList.toggle('panel-open', this.panelOpen); this.panel.toggle(this.panelOpen); if (this.panelOpen) document.exitPointerLock?.(); }
   }
 
   async rob(h: Hotspot) {
@@ -275,6 +295,7 @@ class Game {
     let hs: Hotspot | null = null;
     for (const h of this.hotspots) if (Math.hypot(h.x - this.player.pos.x, h.z - this.player.pos.z) < h.radius) hs = h;
     this.nearHotspot = hs;
+    if (near !== this.lastNear) { this.lastNear = near; if (near) this.panel.select(near.state.id); }
     if (near) this.hud.setPrompt(`E · talk to ${near.state.name}`);
     else if (hs) this.hud.setPrompt(hs.id === 'briefcase' ? `R · rob ${hs.label}` : hs.id === 'red_car' ? `R · steal the ${hs.label}` : hs.label);
     else this.hud.setPrompt(null);
@@ -299,6 +320,7 @@ class Game {
     if (this.frames++ === 0) { const i = this.renderer.info.render; document.title = `Kaanaphoosi · ${i.calls} calls · ${i.triangles} tris`; }
   }
   frames = 0;
+  lastNear: NpcActor | null = null;
 }
 
 function eraOf(cluster: string): '1899' | '1986' | '1992' {
@@ -362,6 +384,7 @@ async function main() {
     else if (step.startsWith('goto:')) { const c = state.clusters.find((x) => x.id === step.slice(5)); if (c) { const so = SPAWN_OFFSET[c.id]; game.player.pos.set(c.x + so.x, 0, c.z + so.z); } }
     else if (step.startsWith('talk:')) { const [id, ...m] = step.slice(5).split(':'); const r = await api.talk(id, m.join(':'), game.positions()); game.applyState(r.state); game.npcs.get(id)?.say(r.reply, `convinced ${r.convinced}/5`); }
     else if (step.startsWith('wait:')) await new Promise((res) => setTimeout(res, Number(step.slice(5))));
+    else if (step.startsWith('panel:')) { game.panelOpen = true; document.body.classList.add('panel-open'); game.panel.tab = step.slice(6) as Panel['tab']; game.panel.toggle(true); }
   }
 }
 
