@@ -1,0 +1,63 @@
+{
+  "world": "Rockstar Crossroads",
+  "seed": 42,
+  "engine": { "npc_interaction": 3, "player_engagement": 4, "cross_cluster": 3 },
+  "player": { "name": "The Drifter", "cash": 500, "start_cluster": "ocean_beach" },
+  "clusters": [
+    { "id": "grove_street", "name": "Grove Street, Los Santos (1992)", "x": -90, "z": 0 },
+    { "id": "ocean_beach",  "name": "Ocean Beach, Vice City (1986)",  "x": 90,  "z": 0 },
+    { "id": "valentine",    "name": "Valentine (1899)",               "x": 0,   "z": -110 }
+  ],
+  "npcs": [
+    { "id": "cj", "name": "CJ", "role": "gang member back home", "cluster": "grove_street",
+      "traits": { "vigilance": 2, "temperament": 3, "gossip": 2, "observability": 4, "criminality": 3, "credulity": 3, "loyalty": 5, "memory": 4 },
+      "trusts": { "sweet": 5, "big_smoke": 5, "tenpenny": 1 }, "secrets": [] },
+    { "id": "sweet", "name": "Sweet", "role": "gang leader", "cluster": "grove_street",
+      "traits": { "vigilance": 2, "temperament": 5, "gossip": 3, "observability": 3, "criminality": 2, "credulity": 2, "loyalty": 5, "memory": 5 },
+      "trusts": { "cj": 4, "big_smoke": 4, "tenpenny": 1 }, "secrets": [] },
+    { "id": "big_smoke", "name": "Big Smoke", "role": "gang member", "cluster": "grove_street",
+      "traits": { "vigilance": 3, "temperament": 2, "gossip": 4, "observability": 4, "criminality": 5, "credulity": 2, "loyalty": 1, "memory": 4 },
+      "trusts": { "tenpenny": 4, "cj": 2, "sweet": 2 }, "secrets": ["sec_smoke"] },
+    { "id": "tenpenny", "name": "Officer Tenpenny", "role": "police", "cluster": "grove_street",
+      "traits": { "vigilance": 5, "temperament": 4, "gossip": 2, "observability": 5, "criminality": 5, "credulity": 2, "loyalty": 1, "memory": 5 },
+      "trusts": { "big_smoke": 3 }, "secrets": ["sec_smoke"] },
+    { "id": "tommy", "name": "Tommy Vercetti", "role": "crime boss", "cluster": "ocean_beach",
+      "traits": { "vigilance": 1, "temperament": 5, "gossip": 2, "observability": 4, "criminality": 5, "credulity": 2, "loyalty": 3, "memory": 5 },
+      "trusts": { "lance": 5, "ken": 3 }, "secrets": [] },
+    { "id": "lance", "name": "Lance Vance", "role": "flashy right-hand man", "cluster": "ocean_beach",
+      "traits": { "vigilance": 2, "temperament": 3, "gossip": 5, "observability": 2, "criminality": 4, "credulity": 4, "loyalty": 1, "memory": 2 },
+      "trusts": { "tommy": 2, "ken": 3 }, "secrets": ["sec_lance"] },
+    { "id": "ken", "name": "Ken Rosenberg", "role": "nervous lawyer", "cluster": "ocean_beach", "bridge_to": ["grove_street"],
+      "traits": { "vigilance": 3, "temperament": 1, "gossip": 5, "observability": 1, "criminality": 3, "credulity": 5, "loyalty": 2, "memory": 2 },
+      "trusts": { "tommy": 4, "lance": 3, "cj": 3 }, "secrets": [] },
+    { "id": "ruiz", "name": "Officer Ruiz", "role": "police", "cluster": "ocean_beach",
+      "traits": { "vigilance": 5, "temperament": 3, "gossip": 2, "observability": 4, "criminality": 2, "credulity": 3, "loyalty": 3, "memory": 4 },
+      "trusts": { "ken": 2 }, "secrets": [] },
+    { "id": "arthur", "name": "Arthur Morgan", "role": "outlaw with a code", "cluster": "valentine",
+      "traits": { "vigilance": 2, "temperament": 4, "gossip": 1, "observability": 5, "criminality": 4, "credulity": 2, "loyalty": 5, "memory": 5 },
+      "trusts": { "dutch": 4, "micah": 1 }, "secrets": [] },
+    { "id": "dutch", "name": "Dutch van der Linde", "role": "gang leader", "cluster": "valentine", "bridge_to": ["ocean_beach"],
+      "traits": { "vigilance": 2, "temperament": 4, "gossip": 4, "observability": 3, "criminality": 5, "credulity": 2, "loyalty": 3, "memory": 4 },
+      "trusts": { "micah": 5, "arthur": 3 }, "secrets": [] },
+    { "id": "micah", "name": "Micah Bell", "role": "gunslinger", "cluster": "valentine",
+      "traits": { "vigilance": 3, "temperament": 4, "gossip": 3, "observability": 4, "criminality": 5, "credulity": 3, "loyalty": 1, "memory": 4 },
+      "trusts": { "dutch": 2 }, "secrets": ["sec_micah"] },
+    { "id": "malloy", "name": "Sheriff Malloy", "role": "police", "cluster": "valentine",
+      "traits": { "vigilance": 5, "temperament": 3, "gossip": 2, "observability": 4, "criminality": 2, "credulity": 3, "loyalty": 3, "memory": 4 },
+      "trusts": { "arthur": 1 }, "secrets": [] }
+  ],
+  "secrets": [
+    { "id": "sec_smoke", "truth": "Big Smoke is secretly working with Officer Tenpenny and a rival gang" },
+    { "id": "sec_lance", "truth": "Lance Vance plans to sell Tommy out to his old bosses" },
+    { "id": "sec_micah", "truth": "Micah Bell is informing for the Pinkertons" }
+  ],
+  "seed_claims": [
+    { "id": "c_seed_1", "secret": "sec_smoke", "held_by": ["sweet"], "distortion": 1, "text": "Somebody close to Grove Street is talking to the cops" },
+    { "id": "c_seed_2", "secret": "sec_lance", "held_by": ["ken"], "distortion": 3, "text": "Tommy's own crew is planning to kill him tonight" },
+    { "id": "c_seed_3", "secret": "sec_micah", "held_by": ["dutch"], "distortion": 1, "text": "Someone in the gang is feeding the law" }
+  ],
+  "demo_event": {
+    "cluster": "ocean_beach", "action": "robbed Ken Rosenberg's law office",
+    "facts": ["one person, alone", "black leather jacket", "escaped in a red sports car", "took a briefcase of cash"]
+  }
+}
