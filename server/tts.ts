@@ -133,6 +133,16 @@ export function prewarmSpeech(items: { text: string; speakerId: string; female?:
   }
 }
 
+// At most a few synthesis streams run at once so prewarming never crowds out the text calls.
+const MAX_CONCURRENT = Number(process.env.TTS_CONCURRENCY || 3);
+let running = 0;
+const waiting: (() => void)[] = [];
+function acquire(): Promise<void> {
+  if (running < MAX_CONCURRENT) { running += 1; return Promise.resolve(); }
+  return new Promise((res) => waiting.push(() => { running += 1; res(); }));
+}
+function release() { running -= 1; const next = waiting.shift(); if (next) next(); }
+
 function startJob(key: string, text: string, spec: VoiceSpec, eng: Engine): Job {
   const existing = jobs.get(key);
   if (existing) return existing;
@@ -152,6 +162,7 @@ function startJob(key: string, text: string, spec: VoiceSpec, eng: Engine): Job 
     setTimeout(() => jobs.delete(key), 60_000);
   };
   (async () => {
+    await acquire();
     try {
       if (eng === 'gemini') await geminiStream(text, spec, push);
       else {
@@ -166,6 +177,8 @@ function startJob(key: string, text: string, spec: VoiceSpec, eng: Engine): Job 
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`[tts] ${eng} failed: ${msg.slice(0, 160)}`);
       finish(msg);
+    } finally {
+      release();
     }
   })();
   return job;

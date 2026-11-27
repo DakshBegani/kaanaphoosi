@@ -13,6 +13,8 @@ export const MODEL_FAST = process.env.MODEL_FAST || 'gemini-3.8-flash';
 /** The smart model is opt-in (SMART_ENABLED=1) so demos and tests never burn Carbon tokens by accident. */
 export const SMART_ENABLED = process.env.SMART_ENABLED === '1';
 export const TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS || 8000);
+/** Conversation calls may take longer than an agent tick: the player is watching a 'thinking' indicator, not a frozen world. */
+export const TALK_TIMEOUT_MS = Number(process.env.GEMINI_TALK_TIMEOUT_MS || 14000);
 const CACHE_DIR = process.env.GEMINI_CACHE_DIR || join(process.cwd(), 'cache');
 
 export function isMock(): boolean {
@@ -89,7 +91,7 @@ export let lastRaw: { call: string; model: string; request: unknown; response: u
 export function resetLastRaw() { lastRaw = []; }
 
 async function callJson<T>(opts: {
-  call: string; tier: 'smart' | 'fast'; system: string; user: string; schema: Schema; temperature: number; cacheParts: unknown[];
+  call: string; tier: 'smart' | 'fast'; system: string; user: string; schema: Schema; temperature: number; cacheParts: unknown[]; timeoutMs?: number;
 }): Promise<{ data: T; model: string } | null> {
   if (isMock()) return null;
   const tier = opts.tier === 'smart' && !SMART_ENABLED ? 'fast' : opts.tier;
@@ -116,7 +118,7 @@ async function callJson<T>(opts: {
         thinkingConfig: tier === 'fast' ? { thinkingBudget: 0 } : undefined,
       },
     });
-    const timeout = new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), TIMEOUT_MS); });
+    const timeout = new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), opts.timeoutMs ?? TIMEOUT_MS); });
     const res = await Promise.race([p, timeout]);
     const ms = Date.now() - t0;
     record(opts.call, tier, model, res.usageMetadata as UsageMeta | undefined, ms);
@@ -259,7 +261,7 @@ ${ctx.recentLines.length ? `Things you already said (do NOT repeat these or thei
 player_options: exactly 3 short things the player could say next (max 12 words each), written in the player's own voice, each a different tactic that fits what YOU just said (for example: deny, blame a named person, ask a question, bargain, change the subject). They must reference the actual topic of your reply.
 Reply in character and in your era's voice, max 40 words.`;
   const user = ctx.message ? `The player says: "${ctx.message}"` : (ctx.opening ?? 'The player walks up to you. Open the conversation in a way that fits your mood and what you believe.');
-  const r = await callJson<TalkResult>({ call: 'talk', tier: 'fast', system, user, schema: TALK_SCHEMA, temperature: 0.7, cacheParts: [ctx.seed, ctx.tick, system, user] });
+  const r = await callJson<TalkResult>({ call: 'talk', tier: 'fast', system, user, schema: TALK_SCHEMA, temperature: 0.7, cacheParts: [ctx.seed, ctx.tick, system, user], timeoutMs: TALK_TIMEOUT_MS });
   if (!r || typeof r.data.reply !== 'string') return null;
   const opts = Array.isArray(r.data.player_options) ? r.data.player_options.filter((o) => typeof o === 'string' && o.trim()).slice(0, 3) : [];
   return { ...r.data, player_options: opts };
@@ -275,7 +277,7 @@ ${VOICE_RULES} The only people who exist in this world are: ${ctx.people.join(',
 ${ctx.recentLines.length ? `Already said, never reuse: ${ctx.recentLines.map((l) => `"${l}"`).join(' / ')}` : ''}
 Return ${ctx.n} different lines (max 18 words each), each with a clearly different wording and attitude, in the era's voice.`;
   const user = `Situation: ${ctx.situation}`;
-  const r = await callJson<{ lines: string[] }>({ call: 'lines', tier: 'fast', system, user, schema: LINES_SCHEMA, temperature: 1.0, cacheParts: [ctx.seed, ctx.salt, system, user] });
+  const r = await callJson<{ lines: string[] }>({ call: 'lines', tier: 'fast', system, user, schema: LINES_SCHEMA, temperature: 1.0, cacheParts: [ctx.seed, ctx.salt, system, user], timeoutMs: TALK_TIMEOUT_MS });
   if (!r || !Array.isArray(r.data.lines)) return null;
   return r.data.lines.filter((l) => typeof l === 'string' && l.trim()).map((l) => l.trim()).slice(0, ctx.n);
 }
