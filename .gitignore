@@ -9,3 +9,4 @@ public/assets/portraits
 # leftover scaffold, not part of the project
 src/
 nginx.conf.template
+/index.html
