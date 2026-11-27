@@ -12,7 +12,8 @@ export type ActionName =
   | 'tell' | 'call_police' | 'warn' | 'confront_player'
   | 'blackmail_player' | 'investigate' | 'stay_quiet';
 
-export type BeliefStatus = 'heard' | 'believed' | 'doubted' | 'disbelieved';
+export type BeliefStatus = 'believed' | 'doubted' | 'disbelieved';
+export type RevealLevel = 'none' | 'source' | 'truth';
 
 export interface Vec2 { x: number; z: number }
 
@@ -24,19 +25,23 @@ export interface EngineSettings {
   cross_cluster: number;     // 1-5, chance/5 that bridge NPCs carry rumours across
 }
 
-/** A claim is one version of a rumour. Claims form a tree via `parent`. */
+/**
+ * A claim is one version of a rumour. Claims form a tree via `parent`; `root_id` names the
+ * original event/secret so every retelling of the same story can be recognised.
+ * Symbol-grounded fields (secret, accused_id, distortion) drive the win condition, never the text.
+ */
 export interface Claim {
   id: string;
+  root_id: string;
   text: string;
   parent: string | null;
-  /** who produced this version: an npc id, 'witness' (saw it), 'player', or 'seed' */
+  /** who produced this version: an npc id, 'witness' (saw it), 'player', 'seed' or 'truth' */
   teller: string;
   tick: number;
-  distortion: number;        // 0-4, drift from what the teller believed
+  distortion: number;        // 0-4, cumulative drift from the truth, monotone per hop
   secret: string | null;     // secret id this claim is about, if any
+  accused_id: string | null; // npc id (or 'player') the claim accuses, if it names someone
   event_id: string | null;   // event this claim descends from, if any
-  about_player: boolean;     // the claim accuses the player
-  names_traitor: boolean;    // the claim names the traitor of its secret (a "true claim")
   severity: number;          // 0-5
   threatens: string[];       // npc ids endangered by what the claim says
   facts: string[];           // facts carried in this version
@@ -44,12 +49,16 @@ export interface Claim {
 
 export interface Belief {
   claim_id: string;
+  root_id: string;
+  strength: number;          // 0-1 continuous (Friedkin-Johnsen), status is derived from it
   status: BeliefStatus;
   sources: string[];         // distinct tellers ('witness' when seen first-hand)
   tick_heard: number;
   last_heard: number;
   saw: boolean;
-  pinned: boolean;           // never forgotten (seed claims, own secrets)
+  witness_certainty: number; // 0-1 when saw
+  pinned: boolean;           // never forgotten (seed claims, own secrets, first-hand sight)
+  judged: boolean;           // has a believe/doubt/disbelieve verdict been applied since last heard
   reason?: string;
 }
 
@@ -76,18 +85,20 @@ export interface NPC {
   // player interaction flags
   bribed: boolean;
   threatened: boolean;
-  silent_on: string[];       // claim ids the NPC will not spread
+  silent_on: string[];       // root ids the NPC will not spread
   convinced_level: number;   // best "convinced" score the player achieved with them
   saw_player_at: string[];   // event ids where this NPC identified the player
   last_line: string;
   last_thought: string;
   mood: string;
+  model?: string;            // which model decided for them last tick
 }
 
 export interface GameEvent {
   id: string;
   tick: number;
   cluster: string;
+  position: Vec2;
   action: string;
   victim_id: string | null;
   severity: number;
@@ -105,6 +116,7 @@ export interface LogEntry {
   thought: string;
   claim_id: string | null;
   source: 'gemini' | 'rules' | 'code';
+  model?: string;
 }
 
 export interface Overheard {
@@ -120,6 +132,7 @@ export interface Decision {
   target: string | null;
   claim_id: string | null;
   new_claim: string | null;
+  accused_id: string | null;
   distortion: number | null;
   line: string;
   thought: string;
@@ -178,6 +191,7 @@ export interface WorldState {
   next_id: number;
   last_tick_source: 'gemini' | 'rules' | null;
   banners: string[];         // one-shot messages for the client ("Exposed!")
+  sent_log: string[];        // "root_id|from|to" edges already used (anti ping-pong)
 }
 
 export const TRAIT_NAMES: TraitName[] = [
@@ -189,3 +203,11 @@ export const ACTION_NAMES: ActionName[] = [
 ];
 
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(v)));
+export const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+
+/** Belief label thresholds (Friedkin-Johnsen strength -> UI/prompt label). */
+export const BELIEVE_AT = 0.7;
+export const DISBELIEVE_BELOW = 0.35;
+export function labelOf(strength: number): BeliefStatus {
+  return strength >= BELIEVE_AT ? 'believed' : strength < DISBELIEVE_BELOW ? 'disbelieved' : 'doubted';
+}

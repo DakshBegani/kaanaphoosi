@@ -1,7 +1,7 @@
 // Build a WorldState from a preset and provide small shared helpers.
 import { baselineEmotions } from './emotions';
 import { rand } from './rng';
-import type { Belief, Claim, Cluster, NPC, Preset, SecretMeta, WorldState } from './types';
+import { labelOf, type Belief, type Claim, type Cluster, type NPC, type Preset, type SecretMeta, type WorldState } from './types';
 
 const COLOURS = ['#2e7d32', '#6a1b9a', '#f9a825', '#1565c0', '#ef6c00', '#00838f', '#ad1457', '#4e342e', '#558b2f', '#283593', '#c62828', '#37474f'];
 
@@ -38,6 +38,10 @@ export function policeOf(world: WorldState, cluster: string): NPC | undefined {
   return world.npcs.find((n) => n.is_police && n.home_cluster === cluster && n.alive);
 }
 
+export function leaderOf(world: WorldState, cluster: string): NPC | undefined {
+  return world.npcs.find((n) => n.home_cluster === cluster && Object.values(world.secret_meta).some((m) => m.leader === n.id));
+}
+
 export function dist(a: { x: number; z: number }, b: { x: number; z: number }): number {
   return Math.hypot(a.x - b.x, a.z - b.z);
 }
@@ -48,8 +52,10 @@ export function eraOf(cluster: string): '1899' | '1986' | '1992' {
   return '1992';
 }
 
-export function addClaim(world: WorldState, c: Omit<Claim, 'id'> & { id?: string }): Claim {
-  const claim: Claim = { ...c, id: c.id ?? nextId(world, 'c') };
+export function addClaim(world: WorldState, c: Omit<Claim, 'id' | 'root_id'> & { id?: string; root_id?: string }): Claim {
+  const id = c.id ?? nextId(world, 'c');
+  const root_id = c.root_id ?? (c.parent ? world.claims[c.parent]?.root_id ?? id : id);
+  const claim: Claim = { ...c, id, root_id };
   world.claims[claim.id] = claim;
   return claim;
 }
@@ -58,8 +64,19 @@ export function getBelief(npc: NPC, claimId: string): Belief | undefined {
   return npc.beliefs.find((b) => b.claim_id === claimId);
 }
 
+export function beliefsOfRoot(npc: NPC, rootId: string): Belief[] {
+  return npc.beliefs.filter((b) => b.root_id === rootId);
+}
+
 export function believedClaims(world: WorldState, npc: NPC): Claim[] {
   return npc.beliefs.filter((b) => b.status === 'believed').map((b) => world.claims[b.claim_id]).filter(Boolean);
+}
+
+export function makeBelief(world: WorldState, claim: Claim, strength: number, source: string, saw = false, certainty = 0): Belief {
+  return {
+    claim_id: claim.id, root_id: claim.root_id, strength, status: labelOf(strength), sources: [source],
+    tick_heard: world.tick, last_heard: world.tick, saw, witness_certainty: certainty, pinned: saw, judged: saw,
+  };
 }
 
 export function buildWorld(preset: Preset, opts: { seed?: number; mode?: 'agents' | 'rules' } = {}): WorldState {
@@ -92,6 +109,7 @@ export function buildWorld(preset: Preset, opts: { seed?: number; mode?: 'agents
     next_id: 0,
     last_tick_source: null,
     banners: [],
+    sent_log: [],
   };
   const start = clusterById(world, preset.player.start_cluster);
   world.player.position = { x: start.x, z: start.z + 8 };
@@ -138,20 +156,20 @@ export function buildWorld(preset: Preset, opts: { seed?: number; mode?: 'agents
     world.secret_meta[s.id] = { ...meta, cluster: traitor?.home_cluster ?? world.clusters[0].id };
   }
 
-  // Seed claims: pre-existing rumours. Pinned so they survive memory decay.
+  // Seed claims: pre-existing rumours with no accused, so they can never trigger exposure on their own.
   for (const sc of preset.seed_claims) {
     const meta = world.secret_meta[sc.secret];
     const claim = addClaim(world, {
       id: sc.id,
+      root_id: `root_${sc.secret}`,
       text: sc.text,
       parent: null,
       teller: SEED_SOURCES[sc.id] ?? 'seed',
       tick: 0,
       distortion: sc.distortion,
       secret: sc.secret,
+      accused_id: null,
       event_id: null,
-      about_player: false,
-      names_traitor: false,
       severity: 3,
       threatens: meta ? meta.threatens : [],
       facts: [],
@@ -159,15 +177,10 @@ export function buildWorld(preset: Preset, opts: { seed?: number; mode?: 'agents
     for (const holder of sc.held_by) {
       const npc = npcById(world, holder);
       if (!npc) continue;
-      npc.beliefs.push({
-        claim_id: claim.id,
-        status: 'believed',
-        sources: [claim.teller],
-        tick_heard: 0,
-        last_heard: 0,
-        saw: false,
-        pinned: true,
-      });
+      const b = makeBelief(world, claim, 0.75, claim.teller);
+      b.pinned = true;
+      b.judged = true;
+      npc.beliefs.push(b);
     }
   }
   return world;
@@ -185,7 +198,7 @@ function inferSecretMeta(world: WorldState, secretId: string): Omit<SecretMeta, 
   };
 }
 
-/** Public view of the world: strips nothing yet but is the one place to redact later. */
+/** Public view of the world (one place to redact later). */
 export function publicState(world: WorldState): WorldState {
   return world;
 }
